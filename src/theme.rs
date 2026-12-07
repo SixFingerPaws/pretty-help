@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
-use anstyle::{RgbColor, Style};
+use anstyle::Style;
+use anstyle::RgbColor as rgb;
 
 /// Global theme registry. OnceLock is used to ensure that the registry is only
 /// initialized once
@@ -10,28 +11,30 @@ static THEME_REGISTRY: OnceLock<
     Mutex<HashMap<PlainThemeKey, HashMap<Element, Style>>>
 > = OnceLock::new();
 
-pub const Danger      : Style = RgbColor(255, 112, 91).on_default();
-pub const Dimmed      : Style = RgbColor(124, 122, 133).on_default();
-pub const OrangeGold  : Style = RgbColor(218, 165, 32).on_default();
-pub const FlagGreen   : Style = RgbColor(18, 199, 143).on_default();
-pub const Greenish    : Style = RgbColor(189, 147, 216).on_default();
-pub const Sunshine    : Style = RgbColor(236, 223, 50).on_default();
-pub const DimSunshine : Style = RgbColor(110, 102, 0).on_default();
-pub const Pumpkin     : Style = RgbColor(255, 201, 54).on_default();   // more towards "goldenrod"
-pub const Cobalt      : Style = RgbColor(83, 200, 255).on_default();
-pub const Blueish     : Style = RgbColor(83, 200, 255).on_default();
-pub const Banner      : Style = RgbColor(100, 188, 255).on_default();
-pub const White       : Style = RgbColor(255, 255, 255).on_default();
-pub const Royal       : Style = RgbColor(197, 157, 255).on_default();
-pub const Eggshell    : Style = RgbColor(240, 234, 214).on_default();
+pub const Danger      : Style = rgb(255, 112, 91).on_default();
+pub const Dimmed      : Style = rgb(124, 122, 133).on_default();
+pub const OrangeGold  : Style = rgb(218, 165, 32).on_default();
+pub const FlagGreen   : Style = rgb(18, 199, 143).on_default();
+pub const Greenish    : Style = rgb(189, 147, 216).on_default();
+pub const Sunshine    : Style = rgb(236, 223, 50).on_default();
+pub const DimSunshine : Style = rgb(110, 102, 0).on_default();
+pub const Pumpkin     : Style = rgb(255, 201, 54).on_default();   // more towards "goldenrod"
+pub const Cobalt      : Style = rgb(83, 200, 255).on_default();
+pub const Blueish     : Style = rgb(83, 200, 255).on_default();
+pub const Banner      : Style = rgb(100, 188, 255).on_default();
+pub const White       : Style = rgb(255, 255, 255).on_default();
+pub const Royal       : Style = rgb(197, 157, 255).on_default();
+pub const Eggshell    : Style = rgb(240, 234, 214).on_default();
 pub const Bold        : Style = Style::new().effects(anstyle::Effects::BOLD);
-pub const Purple      : Style = RgbColor(175,157,255).on_default().effects(anstyle::Effects::BOLD);
-pub const BrightBlue  : Style = RgbColor(0, 164, 255).on_default();
+pub const Purple      : Style = rgb(175,157,255).on_default().effects(anstyle::Effects::BOLD);
+pub const BrightBlue  : Style = rgb(0, 164, 255).on_default();
+pub const HotPink     : Style = rgb(255, 64, 235).on_default();
 
 pub static ThemeColors: OnceLock<Theme> = OnceLock::new();
 
-
+/// The default theme. The only default theme. No light mode supported yet
 const DefaultThemeKey: &str = "default-dark";
+
 /// Initialize the module using a caller-provided theme. Themes can not be changed
 /// at runtime and are defined based on the original caller using `init_with_theme`
 /// or `init` (which uses the default theme)
@@ -57,10 +60,10 @@ pub fn init_with_theme(theme_key: ThemeKey<'_>, theme_definition: ThemeDefinitio
 
     add_theme(theme_key, theme_definition)
 }
-/// Initialize the module, using the default module theme. The theme can not be
+/// Initialize the module using the default module theme. The theme cannot be
 /// altered at runtime
 ///
-/// @return &'static str
+/// @return `&'static str`
 /// Returns the ThemeKey for the default theme
 pub fn init() -> &'static str {
     let mut default_dark: ThemeDefinition = HashMap::new();
@@ -74,6 +77,7 @@ pub fn init() -> &'static str {
     default_dark.insert(Element::Executable, BrightBlue);
 
     default_dark.insert(Element::Default, Eggshell);
+    default_dark.insert(Element::SummaryText, Sunshine);
 
     add_theme(DefaultThemeKey, default_dark);
 
@@ -165,7 +169,7 @@ impl Theme {
     /// let theme = Theme::new(ThemeType::Dark);
     /// let style = theme.get(Element::Options);  // Clean!
     pub fn get(&self, element: Element) -> Style {
-        *self.colors.get(&element).unwrap()
+        *self.colors.get(&element).unwrap_or(&self.colors[&Element::Default])
     }
 }
 
@@ -178,9 +182,9 @@ fn get_registry() -> &'static Mutex<HashMap<PlainThemeKey, HashMap<Element, Styl
     })
 }
 
-// using an enum as theme key required so much boilerplate and was awkward for
-// consumers to use; it would work if all themes were internal but when allowing
-// a consumer to set a new theme and new theme name, its better to use static str
+// using an enum as the theme key required so much boilerplate and was awkward for
+// consumers to use; it would work if all themes were internal-only, but when allowing
+// a consumer to set a new theme and new theme name, it's better to use static str
 pub type ThemeKey<'a> = &'a str;
 pub type PlainThemeKey = String;
 
@@ -208,5 +212,6 @@ pub enum Element {
     Default,
     Positional,
     Divider,
-    PositionalArgDescription
+    PositionalArgDescription,
+    SummaryText
 }

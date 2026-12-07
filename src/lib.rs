@@ -24,7 +24,7 @@ const DIVIDER : &str = " ";
 const MIN_HELP_WIDTH: usize = 20;
 
 /// Build custom help output from the command object
-/// the `theme_key` and `def` arguments will be used in a bit when when handle
+/// the `theme_key` and `def` arguments will be used in a bit when we handle
 /// user-defined themes
 pub fn help_from_command(cmd: &mut Command, theme_key: Option<ThemeKey>, def: Option<ThemeDefinition>) -> Option<String> {
     let used_key = theme::init();
@@ -60,10 +60,41 @@ pub fn help_from_command(cmd: &mut Command, theme_key: Option<ThemeKey>, def: Op
 
     options.append(&mut flags);
 
+    // if there is no "long about" value, the returned value is None
+    let summary = summary(
+        cmd.get_long_about().unwrap_or_default().to_owned(),
+        &*help_theme,
+        &max_usable_width
+    );
+
     let opts_block = opts_string(options, &*help_theme, &max_usable_width);
-    let formatted  = format!("\n{usage_block}\n\n{args_block}\n{opts_block}");
+
+    // in rust, you can use `if` like a ternary, but it requires the last statement
+    // of each block to not have a semicolon -- that expression is the assigned value
+    let formatted = if summary.is_some() {
+        let summary_str = summary.unwrap();
+        format!("{summary_str}\n{usage_block}\n\n{args_block}\n{opts_block}")
+    } else {
+        format!("\n{usage_block}\n\n{args_block}\n{opts_block}")
+    };
 
     Some(formatted)
+}
+
+fn summary(long_about: StyledStr, theme: &Theme, max_line: &usize) -> Option<String> {
+    if long_about.to_string().is_empty() {
+        None
+    }
+    else {
+        let mut spool = make_header("SUMMARY", theme);
+        let color = theme.get(Element::SummaryText);
+
+        spool.push_str(
+            format!("\n{color}{long_about}{color:#}\n").as_str()
+        );
+
+        Some(spool)
+    }
 }
 
 /// Returns the initial "usage" header and its contents, terminal coloring
