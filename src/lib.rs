@@ -89,13 +89,25 @@ fn summary(long_about: StyledStr, theme: &Theme, max_line: &usize) -> Option<Str
         let mut spool = make_header("SUMMARY", theme);
         let color = theme.get(Element::SummaryText);
 
+        let formatted_summary = format_summary(&*long_about.to_string(), max_line);
+
+        // .push_str is not chainable so can't be wrapped in `Some()` and returned
         spool.push_str(
-            format!("\n{color}{long_about}{color:#}\n").as_str()
+            format!("{color}{formatted_summary}{color:#}\n").as_str()
         );
 
         Some(spool)
     }
 }
+fn format_summary(summary_txt: &str, max_line: &usize) -> String {
+    let options = Options::new(*max_line)
+        .wrap_algorithm(WrapAlgorithm::OptimalFit(Penalties::new()))
+        .initial_indent(INDENT)
+        .subsequent_indent(INDENT);
+
+    textwrap::fill(summary_txt, options)
+}
+
 
 /// Returns the initial "usage" header and its contents, terminal coloring
 /// applied to the text and read to write to STD OUT

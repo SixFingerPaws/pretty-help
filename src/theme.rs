@@ -29,6 +29,7 @@ pub const Bold        : Style = Style::new().effects(anstyle::Effects::BOLD);
 pub const Purple      : Style = rgb(175,157,255).on_default().effects(anstyle::Effects::BOLD);
 pub const BrightBlue  : Style = rgb(0, 164, 255).on_default();
 pub const HotPink     : Style = rgb(255, 64, 235).on_default();
+pub const Canary      : Style = rgb(255, 231, 157).on_default();
 
 pub static ThemeColors: OnceLock<Theme> = OnceLock::new();
 
@@ -77,7 +78,7 @@ pub fn init() -> &'static str {
     default_dark.insert(Element::Executable, BrightBlue);
 
     default_dark.insert(Element::Default, Eggshell);
-    default_dark.insert(Element::SummaryText, Sunshine);
+    default_dark.insert(Element::SummaryText, Canary);
 
     add_theme(DefaultThemeKey, default_dark);
 
