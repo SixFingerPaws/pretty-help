@@ -20,6 +20,9 @@ const INDENT  : &str = "  ";
 const SPACE   : &str = " ";
 const DIVIDER : &str = " ";
 
+/// Fewest columns help text is wrapped to, however narrow the terminal is
+const MIN_HELP_WIDTH: usize = 20;
+
 /// Build custom help output from the command object
 /// the `theme_key` and `def` arguments will be used in a bit when when handle
 /// user-defined themes
@@ -302,7 +305,9 @@ fn opts_string(opts: Vec<&Arg>, theme: &Theme, terminal_width: &usize) -> String
     let follow_on_line_indent = SPACE.repeat(opt_label_space);
     let initial_line_space    = SPACE.repeat(space_between_flag_and_help_text);
 
-    let max_line_length = terminal_width - opt_label_space;
+    // on terminals too narrow to fit the labels and help text side by side, lines run past the
+    // edge and are wrapped by the terminal itself
+    let max_line_length = terminal_width.saturating_sub(opt_label_space).max(MIN_HELP_WIDTH);
 
     let optimal = WrapAlgorithm::OptimalFit(Penalties::new());
     let options = Options::new(max_line_length).wrap_algorithm(optimal);
@@ -415,4 +420,20 @@ enum PreviousElement {
     Positional   = 5,
     OptionsLabel = 6,
     UsageLabel   = 7
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flags_render_when_terminal_is_narrower_than_labels() {
+        let help_theme = theme(theme::init());
+        let arg = Arg::new("out").long("output-path").value_name("path").help("Where the output goes");
+
+        for width in [1, 10, 27, 28] {
+            let rendered = opts_string(vec![&arg], &help_theme, &width);
+            assert!(rendered.contains("Where the output"), "width {width}: {rendered}");
+        }
+    }
 }
