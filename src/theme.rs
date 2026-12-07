@@ -1,0 +1,212 @@
+use std::collections::HashMap;
+use std::fmt::Debug;
+use std::hash::Hash;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use anstyle::{RgbColor, Style};
+
+/// Global theme registry. OnceLock is used to ensure that the registry is only
+/// initialized once
+static THEME_REGISTRY: OnceLock<
+    Mutex<HashMap<PlainThemeKey, HashMap<Element, Style>>>
+> = OnceLock::new();
+
+pub const Danger      : Style = RgbColor(255, 112, 91).on_default();
+pub const Dimmed      : Style = RgbColor(124, 122, 133).on_default();
+pub const OrangeGold  : Style = RgbColor(218, 165, 32).on_default();
+pub const FlagGreen   : Style = RgbColor(18, 199, 143).on_default();
+pub const Greenish    : Style = RgbColor(189, 147, 216).on_default();
+pub const Sunshine    : Style = RgbColor(236, 223, 50).on_default();
+pub const DimSunshine : Style = RgbColor(110, 102, 0).on_default();
+pub const Pumpkin     : Style = RgbColor(255, 201, 54).on_default();   // more towards "goldenrod"
+pub const Cobalt      : Style = RgbColor(83, 200, 255).on_default();
+pub const Blueish     : Style = RgbColor(83, 200, 255).on_default();
+pub const Banner      : Style = RgbColor(100, 188, 255).on_default();
+pub const White       : Style = RgbColor(255, 255, 255).on_default();
+pub const Royal       : Style = RgbColor(197, 157, 255).on_default();
+pub const Eggshell    : Style = RgbColor(240, 234, 214).on_default();
+pub const Bold        : Style = Style::new().effects(anstyle::Effects::BOLD);
+pub const Purple      : Style = RgbColor(175,157,255).on_default().effects(anstyle::Effects::BOLD);
+pub const BrightBlue  : Style = RgbColor(0, 164, 255).on_default();
+
+pub static ThemeColors: OnceLock<Theme> = OnceLock::new();
+
+
+const DefaultThemeKey: &str = "default-dark";
+/// Initialize the module using a caller-provided theme. Themes can not be changed
+/// at runtime and are defined based on the original caller using `init_with_theme`
+/// or `init` (which uses the default theme)
+///
+/// @param theme_key
+/// string with a static lifetime to use as a theme key
+///
+/// @param theme_definition
+/// a hashmap of elements -> style
+///
+/// @return void
+pub fn init_with_theme(theme_key: ThemeKey<'_>, theme_definition: ThemeDefinition) -> () {
+    ThemeColors.get_or_init(|| {
+        let created = Theme::new(theme_key);
+
+        if created.is_ok() {
+            return created.unwrap()
+        } else {
+            println!("Could not load theme, unable to continue");
+            panic!("Exiting");
+        }
+    });
+
+    add_theme(theme_key, theme_definition)
+}
+/// Initialize the module, using the default module theme. The theme can not be
+/// altered at runtime
+///
+/// @return &'static str
+/// Returns the ThemeKey for the default theme
+pub fn init() -> &'static str {
+    let mut default_dark: ThemeDefinition = HashMap::new();
+
+    default_dark.insert(Element::Headers, Purple);
+    default_dark.insert(Element::ArgNames, OrangeGold);
+    default_dark.insert(Element::Positional, Dimmed);
+    default_dark.insert(Element::Divider, DimSunshine);
+    default_dark.insert(Element::PositionalArgDescription, Cobalt);
+    default_dark.insert(Element::Options, FlagGreen);
+    default_dark.insert(Element::Executable, BrightBlue);
+
+    default_dark.insert(Element::Default, Eggshell);
+
+    add_theme(DefaultThemeKey, default_dark);
+
+    DefaultThemeKey
+}
+
+static ThemeObjectDictionary: OnceLock<LockableThemeObjDictionary> = OnceLock::new();
+
+/// Helper function to ensure the map is initialized before use. Without this,
+/// key-value pairs could only be set once and then the map is effectively immutable
+fn get_dictionary() -> &'static LockableThemeObjDictionary {
+    ThemeObjectDictionary.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Return the current theme
+///
+/// If `theme` is called with a key that has not been registered already, it will
+/// cause a panic as there's no recovery route
+///
+/// This will be used more than any other function defined here
+pub fn theme(theme_key: ThemeKey<'_>) -> Arc<Theme> {
+    // The read guard must be dropped before calling .write() below: RwLock can't be upgraded,
+    // so requesting the write lock while this thread still holds a read lock deadlocks
+    {
+        let readonly_dictionary = get_dictionary().read().unwrap();
+
+        if let Some(theme) = readonly_dictionary.get(theme_key) {
+            // Clones pointer, not the data, meaning the same object is effectively returned
+            return Arc::clone(theme);
+        }
+    }
+
+    let mut readwrite_dictionary = get_dictionary().write().unwrap();
+    let theme = Theme::new(theme_key);
+
+    readwrite_dictionary.insert(theme_key.parse().unwrap(), Arc::from(theme.unwrap()));
+
+    if let Some(created_theme) = readwrite_dictionary.get(theme_key) {
+        // Clones pointer, not the data, meaning the same object is effectively returned
+        return Arc::clone(created_theme);
+    }
+
+    panic!("Theme key did not resolve to a valid theme")
+}
+
+/// Add a theme to the registry.
+///
+/// Once a theme is registered, a new Theme object can be created with its color
+/// scheme via Theme::new("theme_name")
+pub fn add_theme(key: ThemeKey<'_>, colors: HashMap<Element, Style>) -> () {
+    let theme = colors.clone();
+
+    let mut registry = get_registry().lock().unwrap();
+    registry.insert(key.parse().unwrap(), theme);
+}
+/// Visibility gets declared here on the struct, not on the implementation
+#[derive(Clone)]
+pub struct Theme {
+    colors     : HashMap<Element, Style>,
+    theme_name : PlainThemeKey
+}
+/// "implementation" of a struct -- think of it as adding functions to the
+/// struct that can then be used, but its not a class, and can not be
+/// instantiated.
+impl Theme {
+    pub fn new(theme_name: ThemeKey<'_>) -> Result<Self, ThemeError> {
+        let registry_mutex = get_registry();
+
+        let registry = registry_mutex.lock().unwrap();
+
+        let reg_colors: Result<&HashMap<Element, Style>, String> = registry.get(theme_name)
+            .ok_or_else(|| format!("Theme '{:?}' not found", theme_name))
+            .clone();
+
+        if let Ok(borrowed_colors) = reg_colors {
+            let colors = (* borrowed_colors).clone();
+            Ok(Self { theme_name: theme_name.parse().unwrap(), colors })
+        }
+        else {
+            println!("ERROR: Theme '{:?}' not found", theme_name);
+            Err(ThemeError::ThemeDoesNotExist)
+        }
+    }
+
+    /// Read the color from a theme for a specific type of string within help text,
+    /// i.e., getting the styles to apply to options
+    ///
+    /// Usage:
+    /// let theme = Theme::new(ThemeType::Dark);
+    /// let style = theme.get(Element::Options);  // Clean!
+    pub fn get(&self, element: Element) -> Style {
+        *self.colors.get(&element).unwrap()
+    }
+}
+
+/// Return the registry, initializing it if it has not been initialized yet. Contains
+/// all registered themes
+fn get_registry() -> &'static Mutex<HashMap<PlainThemeKey, HashMap<Element, Style>>> {
+    THEME_REGISTRY.get_or_init(|| {
+        let registry: HashMap<PlainThemeKey, HashMap<Element, Style>> = HashMap::new();
+        Mutex::new(registry)
+    })
+}
+
+// using an enum as theme key required so much boilerplate and was awkward for
+// consumers to use; it would work if all themes were internal but when allowing
+// a consumer to set a new theme and new theme name, its better to use static str
+pub type ThemeKey<'a> = &'a str;
+pub type PlainThemeKey = String;
+
+// a theme definition is a map of elements to styles, used to define a theme
+pub type ThemeDefinition = HashMap<Element, Style>;
+
+// contains a dictionary of created theme objects
+pub type ThemeObjDictionary = HashMap<PlainThemeKey, Arc<Theme>>;
+// wrapper type to use for the RwLock wrapped version of the type above
+pub type LockableThemeObjDictionary = RwLock<ThemeObjDictionary>;
+
+// enum for theme errors, exported so that the user can handle them if they wish
+#[derive(Debug)]
+pub enum ThemeError {
+    ThemeDoesNotExist
+}
+
+// The individual parts of help output which can have styles applied individually
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub enum Element {
+    Headers,
+    Options,
+    ArgNames,
+    Executable,
+    Default,
+    Positional,
+    Divider,
+    PositionalArgDescription
+}

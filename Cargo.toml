@@ -1,0 +1,13 @@
+[package]
+name = "pretty_help"
+version = "0.1.0"
+edition = "2024"
+description = "Themed, terminal-aware help output for clap commands"
+
+[dependencies]
+anstyle = "1.0.13"
+clap = "4.5"
+console = "0.16.2"
+terminal-colorsaurus = "1.0.3"
+terminal_size = "0.4.4"
+textwrap = { version = "0.16.2", features = ["smawk"] }
