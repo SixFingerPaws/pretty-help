@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use anstyle::Style;
-use anstyle::RgbColor as rgb;
+
 
 /// Global theme registry. OnceLock is used to ensure that the registry is only
 /// initialized once
@@ -11,27 +11,35 @@ static THEME_REGISTRY: OnceLock<
     Mutex<HashMap<PlainThemeKey, HashMap<Element, Style>>>
 > = OnceLock::new();
 
-pub const Danger      : Style = rgb(255, 112, 91).on_default();
-pub const Dimmed      : Style = rgb(124, 122, 133).on_default();
-pub const OrangeGold  : Style = rgb(218, 165, 32).on_default();
-pub const FlagGreen   : Style = rgb(18, 199, 143).on_default();
-pub const Greenish    : Style = rgb(189, 147, 216).on_default();
-pub const Sunshine    : Style = rgb(236, 223, 50).on_default();
-pub const DimSunshine : Style = rgb(110, 102, 0).on_default();
-pub const Pumpkin     : Style = rgb(255, 201, 54).on_default();   // more towards "goldenrod"
-pub const Cobalt      : Style = rgb(83, 200, 255).on_default();
-pub const Blueish     : Style = rgb(83, 200, 255).on_default();
-pub const Banner      : Style = rgb(100, 188, 255).on_default();
-pub const White       : Style = rgb(255, 255, 255).on_default();
-pub const Royal       : Style = rgb(197, 157, 255).on_default();
-pub const Eggshell    : Style = rgb(240, 234, 214).on_default();
-pub const Bold        : Style = Style::new().effects(anstyle::Effects::BOLD);
-pub const Purple      : Style = rgb(175,157,255).on_default().effects(anstyle::Effects::BOLD);
-pub const BrightBlue  : Style = rgb(0, 164, 255).on_default();
-pub const HotPink     : Style = rgb(255, 64, 235).on_default();
-pub const Canary      : Style = rgb(255, 231, 157).on_default();
+#[allow(dead_code)]
+mod constants {
+    use anstyle::Effects;
+    use anstyle::Style;
+    use anstyle::RgbColor as rgb;
 
-pub static ThemeColors: OnceLock<Theme> = OnceLock::new();
+    pub const Danger       : Style = rgb(255, 112, 91).on_default();
+    pub const Dimmed       : Style = rgb(124, 122, 133).on_default();
+    pub const OrangeGold   : Style = rgb(218, 165, 32).on_default();
+    pub const FlagGreen    : Style = rgb(18, 199, 143).on_default();
+    pub const Greenish     : Style = rgb(189, 147, 216).on_default();
+    pub const Sunshine     : Style = rgb(236, 223, 50).on_default();
+    pub const DimSunshine  : Style = rgb(110, 102, 0).on_default();
+    pub const Pumpkin      : Style = rgb(255, 201, 54).on_default();   // more towards "goldenrod"
+    pub const Cobalt       : Style = rgb(83, 200, 255).on_default();
+    pub const Blueish      : Style = rgb(83, 200, 255).on_default();
+    pub const Banner       : Style = rgb(100, 188, 255).on_default();
+    pub const White        : Style = rgb(255, 255, 255).on_default();
+    pub const Royal        : Style = rgb(197, 157, 255).on_default();
+    pub const Eggshell     : Style = rgb(240, 234, 214).on_default();
+    pub const Bold         : Style = Style::new().effects(Effects::BOLD);
+    pub const Purple       : Style = rgb(175,157,255).on_default().effects(Effects::BOLD);
+    pub const BrightBlue   : Style = rgb(0, 164, 255).on_default();
+    pub const HotPink      : Style = rgb(255, 64, 235).on_default();
+    pub const Canary       : Style = rgb(255, 231, 157).on_default();
+    pub const BoldSunshine : Style = Sunshine.effects(Effects::BOLD);
+}
+
+pub use constants::*;
 
 /// The default theme. The only default theme. No light mode supported yet
 const DefaultThemeKey: &str = "default-dark";
@@ -47,20 +55,20 @@ const DefaultThemeKey: &str = "default-dark";
 /// a hashmap of elements -> style
 ///
 /// @return void
-pub fn init_with_theme(theme_key: ThemeKey<'_>, theme_definition: ThemeDefinition) -> () {
-    ThemeColors.get_or_init(|| {
-        let created = Theme::new(theme_key);
-
-        if created.is_ok() {
-            return created.unwrap()
-        } else {
-            println!("Could not load theme, unable to continue");
-            panic!("Exiting");
-        }
-    });
-
-    add_theme(theme_key, theme_definition)
-}
+// pub fn init_with_theme(theme_key: ThemeKey<'_>, theme_definition: ThemeDefinition) -> () {
+//     ThemeColors.get_or_init(|| {
+//         let created = Theme::new(theme_key);
+//
+//         if created.is_ok() {
+//             return created.unwrap()
+//         } else {
+//             println!("Could not load theme, unable to continue");
+//             panic!("Exiting");
+//         }
+//     });
+//
+//     add_theme(theme_key, theme_definition)
+// }
 /// Initialize the module using the default module theme. The theme cannot be
 /// altered at runtime
 ///
@@ -78,7 +86,8 @@ pub fn init() -> &'static str {
     default_dark.insert(Element::Executable, BrightBlue);
 
     default_dark.insert(Element::Default, Eggshell);
-    default_dark.insert(Element::SummaryText, Canary);
+    default_dark.insert(Element::SummaryHeader, BoldSunshine);
+    default_dark.insert(Element::SummaryText, Eggshell);
 
     add_theme(DefaultThemeKey, default_dark);
 
@@ -137,8 +146,7 @@ pub fn add_theme(key: ThemeKey<'_>, colors: HashMap<Element, Style>) -> () {
 /// Visibility gets declared here on the struct, not on the implementation
 #[derive(Clone)]
 pub struct Theme {
-    colors     : HashMap<Element, Style>,
-    theme_name : PlainThemeKey
+    colors: HashMap<Element, Style>
 }
 /// "implementation" of a struct -- think of it as adding functions to the
 /// struct that can then be used, but its not a class, and can not be
@@ -155,7 +163,7 @@ impl Theme {
 
         if let Ok(borrowed_colors) = reg_colors {
             let colors = (* borrowed_colors).clone();
-            Ok(Self { theme_name: theme_name.parse().unwrap(), colors })
+            Ok(Self { colors })
         }
         else {
             println!("ERROR: Theme '{:?}' not found", theme_name);
@@ -214,5 +222,6 @@ pub enum Element {
     Positional,
     Divider,
     PositionalArgDescription,
-    SummaryText
+    SummaryText,
+    SummaryHeader
 }

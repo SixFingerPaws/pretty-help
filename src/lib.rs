@@ -1,20 +1,25 @@
 #![allow(non_upper_case_globals)]
-#![allow(dead_code, unused_variables)]
+#![allow(unused_variables)]
 
 mod contrast;
 mod theme;
+mod configurable_header;
+mod text;
+
 pub use theme::{Element, Theme, ThemeDefinition};
 
 use anstyle::{RgbColor, Style};
 use clap::builder::StyledStr;
 use clap::{Arg, ArgAction, Command};
-use console::{measure_text_width};
+use console::{AnsiCodeIterator, measure_text_width};
 use contrast::box_background;
 use std::sync::Arc;
 use terminal_size::{Width, Height, terminal_size};
 use textwrap::wrap_algorithms::Penalties;
 use textwrap::{Options, WrapAlgorithm};
 use theme::{Cobalt, ThemeKey, theme};
+use crate::configurable_header::HeaderConfiguration;
+use crate::text::style_backticks;
 
 const INDENT  : &str = "  ";
 const SPACE   : &str = " ";
@@ -22,6 +27,9 @@ const DIVIDER : &str = " ";
 
 /// Fewest columns help text is wrapped to, however narrow the terminal is
 const MIN_HELP_WIDTH: usize = 20;
+
+/// Fewest columns a background box spans, however short the text inside it is
+const MIN_BOX_WIDTH: usize = 64;
 
 /// Build custom help output from the command object
 /// the `theme_key` and `def` arguments will be used in a bit when we handle
@@ -31,7 +39,7 @@ pub fn help_from_command(cmd: &mut Command, theme_key: Option<ThemeKey>, def: Op
 
     let rendered = cmd.render_usage().to_string();
 
-    // reading .min() at the end can be mis-leading; it means "no more than 135 cols"
+    // reading .min() at the end can be misleading; it means "no more than 125 cols"
     let max_usable_width: usize = terminal_size()
         .map_or(80, |(Width(w), Height(_))| w as usize)
         .min(125);
@@ -62,50 +70,83 @@ pub fn help_from_command(cmd: &mut Command, theme_key: Option<ThemeKey>, def: Op
 
     // if there is no "long about" value, the returned value is None
     let summary = summary(
-        cmd.get_long_about().unwrap_or_default().to_owned(),
+        cmd.get_long_about().unwrap_or_default().to_string().trim(),
         &*help_theme,
         &max_usable_width
     );
 
     let opts_block = opts_string(options, &*help_theme, &max_usable_width);
 
-    // in rust, you can use `if` like a ternary, but it requires the last statement
-    // of each block to not have a semicolon -- that expression is the assigned value
+    // this is more than annoying … clap-rs will strip any leading or trailing space
+    // from help text even if you explicitly add it with .before_help or .after_help …
+    // and that's why I'm playing silly shenanigans with zero-width spaces so it won't
+    // strip off any leading or trailing newlines or spaces
     let formatted = if summary.is_some() {
-        let summary_str = summary.unwrap();
-        format!("{summary_str}\n{usage_block}\n\n{args_block}\n{opts_block}")
+        format!(
+            "{zero_width_space}\n{summary_txt}\n\n{usage}\n\n{args}\n{opts}\n{zero_width_space}",
+            usage            = usage_block,
+            opts             = opts_block,
+            args             = args_block,
+            zero_width_space = '\u{200B}',
+            summary_txt      = summary.unwrap(),
+        )
     } else {
         format!("\n{usage_block}\n\n{args_block}\n{opts_block}")
     };
 
+
     Some(formatted)
 }
 
-fn summary(long_about: StyledStr, theme: &Theme, max_line: &usize) -> Option<String> {
+fn summary(long_about: &str, theme: &Theme, max_line: &usize) -> Option<String> {
     if long_about.to_string().is_empty() {
         None
     }
     else {
-        let mut spool = make_header("SUMMARY", theme);
-        let color = theme.get(Element::SummaryText);
+        let max_len = max_line - 10;
 
-        let formatted_summary = format_summary(&*long_about.to_string(), max_line);
+        // includes a newline at the end
+        let header_config = HeaderConfiguration::builder()
+            .text("SUMMARY")
+            .indent(1)
+            .color(theme.get(Element::SummaryHeader))
+            .newlines(2)
+            .build();
 
-        // .push_str is not chainable so can't be wrapped in `Some()` and returned
-        spool.push_str(
-            format!("{color}{formatted_summary}{color:#}\n").as_str()
+        // inserts a blank line between header and summary text
+        let mut spool = configurable_header::make(header_config);
+
+        // boxed lines have a 1 space "indent" by default, more indentation is additive
+        let wrapped = format_summary(
+            &*long_about.to_string(),
+            &max_len,
+            1
         );
 
-        Some(spool)
+        spool.push_str(
+            format!(
+                "{color}{text}{color:#}",
+                color = theme.get(Element::SummaryText),
+                text  = wrapped.as_str()
+            ).as_str()
+        );
+
+        Some(boxed(spool.as_str()))
     }
 }
-fn format_summary(summary_txt: &str, max_line: &usize) -> String {
+fn format_summary(summary_txt: &str, max_line: &usize, indent: usize) -> String {
+    let indent_src = " ".repeat(indent);
+    let indent_str = indent_src.as_str();
+
     let options = Options::new(*max_line)
         .wrap_algorithm(WrapAlgorithm::OptimalFit(Penalties::new()))
-        .initial_indent(INDENT)
-        .subsequent_indent(INDENT);
+        .initial_indent(indent_str)
+        .subsequent_indent(indent_str);
 
-    textwrap::fill(summary_txt, options)
+    let styled = style_backticks(summary_txt, Cobalt);
+    // should upgrade this to the Reflow library but I haven't tested it as a imported
+    // crate vs the CLI tool
+    textwrap::fill(text::unwrap(styled.as_ref()).as_str(), options)
 }
 
 
@@ -126,7 +167,15 @@ fn format_summary(summary_txt: &str, max_line: &usize) -> String {
 fn usage_string(rendered: String, theme: &Theme) -> String {
     let mut result: Vec<String> = Vec::new();
 
-    let header = make_header("USAGE", theme);
+    let header_config = HeaderConfiguration::builder()
+        .text("USAGE")
+        .indent(2)
+        .color(theme.get(Element::Headers))
+        .newlines(2)
+        .add_colon(false)
+        .build();
+
+    let header = configurable_header::make(header_config);
     result.push(header);
 
     let usage: Vec<&str> = rendered.split(" ").collect::<Vec<&str>>();
@@ -174,30 +223,70 @@ fn usage_string(rendered: String, theme: &Theme) -> String {
         }
     }
 
-    // Build the command line with a consistent background box, shaded relative to the terminal.
-    // Each {color:#} emits \x1b[0m (full reset, clears bg), and {color} may emit \x1b[49m
-    // (bg-to-default). Post-process both so the box bg is maintained throughout the line.
-    let cmd_raw = cmd_parts.join(SPACE);
-    let RgbColor(r, g, b) = box_background();
-    let bb = &format!("\x1b[48;2;{r};{g};{b}m");
-    let cmd_processed = format!(
-        "{}{}",
-        bb,
-        cmd_raw
-            .replace("\x1b[49m", bb)
-            .replace("\x1b[0m", &format!("\x1b[0m{bb}"))
-    );
-
-    let visible_len = measure_text_width(&cmd_raw);
-    let box_width   = (visible_len + 1 + 4).max(64);
-    let right_pad   = " ".repeat(box_width.saturating_sub(visible_len + 1));
-
-    let border   = format!("{INDENT}{bb}{}\x1b[0m", " ".repeat(box_width));
-    let cmd_line = format!("{INDENT}{bb} {cmd_processed}{right_pad}\x1b[0m");
-
-    result.push(format!("{border}\n{cmd_line}\n{border}"));
+    result.push(boxed(&cmd_parts.join(SPACE)));
 
     result.join("")
+}
+
+/// Draws a background "box" around one or more lines of text, shaded relative to the
+/// terminal background, with an empty row above and below the text
+///
+/// @param { &str } text
+/// The text to box, which may already contain color codes; colors can span lines. The box
+/// is as wide as the longest line. Lines are not wrapped, so wrap long text before boxing it
+///
+/// @return { String }
+/// The indented lines of the box, without a trailing newline
+fn boxed(text: &str) -> String {
+    let RgbColor(r, g, b) = box_background();
+    let bb    = &format!("\x1b[48;2;{r};{g};{b}m");
+    let reset = &format!("\x1b[0m{bb}");
+
+    let longest_line = text.lines().map(measure_text_width).max().unwrap_or(0);
+    let box_width    = (longest_line + 1 + 4).max(MIN_BOX_WIDTH);
+    let border       = format!("{INDENT}{bb}{}\x1b[0m", SPACE.repeat(box_width));
+
+    let mut rows = vec![border.clone()];
+
+    // every row ends with a reset, so styles still open at the end of a line have to be
+    // re-opened at the start of the next one
+    let mut open_styles = String::new();
+
+    for line in text.lines() {
+        let line = format!("{open_styles}{line}");
+        open_styles = unclosed_styles(&line);
+
+        // Each {color:#} emits \x1b[0m (full reset, clears bg), and {color} may emit \x1b[49m
+        // (bg-to-default). Post-process both so the box bg is maintained throughout the line.
+        let processed = line
+            .replace("\x1b[49m", bb)
+            .replace("\x1b[0m", reset);
+
+        // keeps open styles (underline, background) from bleeding into the padding
+        let close     = if open_styles.is_empty() { "" } else { reset.as_str() };
+        let right_pad = SPACE.repeat(box_width - measure_text_width(&line) - 1);
+
+        rows.push(format!("{INDENT}{bb} {bb}{processed}{close}{right_pad}\x1b[0m"));
+    }
+
+    rows.push(border);
+    rows.join("\n")
+}
+
+/// Returns the style codes in `line` that have not been cleared by a reset
+fn unclosed_styles(line: &str) -> String {
+    let mut open = String::new();
+
+    for (part, is_code) in AnsiCodeIterator::new(line) {
+        if is_code && part == "\x1b[0m" {
+            open.clear();
+        }
+        else if is_code && part.ends_with('m') {
+            open.push_str(part);
+        }
+    }
+
+    open
 }
 
 /// param { Vec<&Arg> } positionals
@@ -213,9 +302,16 @@ fn usage_string(rendered: String, theme: &Theme) -> String {
 /// @return { String }
 fn positional_args_definitions(positionals: Vec<&Arg>, theme: &Theme, terminal_width: &usize) -> String {
     let rgb_var = theme.get(Element::PositionalArgDescription);
-    let header  = make_header("ARGUMENTS", theme);
 
-    let mut positional_str = header;
+    let header_config = HeaderConfiguration::builder()
+        .text("POSITIONAL ARGUMENTS")
+        .indent(2)
+        .color(theme.get(Element::Headers))
+        .newlines(2)
+        .add_colon(false)
+    .build();
+
+    let mut spool = configurable_header::make(header_config);
     let default_help_text  = StyledStr::from("no additional information");
 
     // pairs each "<NAME>" with its argument, so the longest name is known before
@@ -258,14 +354,14 @@ fn positional_args_definitions(positionals: Vec<&Arg>, theme: &Theme, terminal_w
         let label_space = measure_text_width(&name) + INDENT.len() + 3;
         let padding  = SPACE.repeat(max_label_space - label_space);
 
-        positional_str.push_str(
+        spool.push_str(
             format!(
                 "{INDENT}{rgb_var}{name}{rgb_var:#} - {padding}{fmt_help}\n"
             ).as_ref()
         );
     }
 
-    positional_str
+    spool
 }
 
 fn opts_string(opts: Vec<&Arg>, theme: &Theme, terminal_width: &usize) -> String {
@@ -275,7 +371,7 @@ fn opts_string(opts: Vec<&Arg>, theme: &Theme, terminal_width: &usize) -> String
     let baseline_indent_len = 2;
     let baseline_indent     = SPACE.repeat(baseline_indent_len);
 
-    let generated_header = make_header("FLAGS", theme);
+    let generated_header = make_header("FLAGS AND OPTIONS", theme);
     let header = generated_header.trim_end();
 
     let default_help_text  = StyledStr::from("no additional information\n");
@@ -288,8 +384,7 @@ fn opts_string(opts: Vec<&Arg>, theme: &Theme, terminal_width: &usize) -> String
     let mut opt_strings: Vec<String> = Vec::new();
 
     // puts strings for the options/flags (like "-f, --files") into an array while
-    // tracking the longest one that's been seen; this is necessary in order to
-    // perform formatting when adding the help text in the next loop
+    // tracking the longest one that's been seen
     for option in opts.clone() {
         let long_opt  = option.get_long();
         let short_opt = option.get_short();
@@ -372,7 +467,7 @@ fn opts_string(opts: Vec<&Arg>, theme: &Theme, terminal_width: &usize) -> String
         else {
             // if the help text is multi-line, it needs to be flattened before wrapping when the
             // caller has defined the help text as "use verbatim"
-            let flattened = resolved_txt.replace("\n", " ");
+            let flattened = text::unwrap(resolved_txt.as_ref());
 
             // description text has no coloring applied by the theme so we can mess around with it
             // here without fear (at the moment)
@@ -422,30 +517,10 @@ fn opts_string(opts: Vec<&Arg>, theme: &Theme, terminal_width: &usize) -> String
 
     spool
 }
-fn style_backticks(input: &str, style: Style) -> String {
-    let mut parts = input.split('`').peekable();
-    let mut output = String::with_capacity(input.len());
-    let mut is_quoted = false;
 
-    while let Some(part) = parts.next() {
-        // Only apply styling if we are inside backticks AND there is a closing backtick ahead
-        if is_quoted && parts.peek().is_some() {
-            output.push_str(&format!("{style}`{part}`{style:#}"));
-        } else {
-            if is_quoted {
-                // Re-insert the opening backtick if it was never closed
-                output.push('`');
-            }
-            output.push_str(part);
-        }
-        is_quoted = !is_quoted;
-    }
-
-    output
-}
 
 /// A thread-safe reference-counting pointer. 'Arc' stands for 'Atomically
-/// Reference Counted'.
+/// Reference Counted'. Includes a blank line AFTER the header by default
 fn make_header(label: &str, theme: &Theme) -> String {
     let divider_rgb = theme.get(Element::Divider);
     let header_rgb  = theme.get(Element::Headers);
@@ -457,7 +532,6 @@ fn make_header(label: &str, theme: &Theme) -> String {
 #[repr(u8)]
 enum PreviousElement {
     None         = 1,
-    BinaryName   = 2,
     LongOpt      = 3,
     OptValue     = 4,
     Positional   = 5,
@@ -478,5 +552,29 @@ mod tests {
             let rendered = opts_string(vec![&arg], &help_theme, &width);
             assert!(rendered.contains("Where the output"), "width {width}: {rendered}");
         }
+    }
+
+    #[test]
+    fn boxed_rows_share_the_width_of_the_longest_line() {
+        let long = "x".repeat(MIN_BOX_WIDTH + 10);
+
+        for text in ["one line".to_string(), format!("short\n\n{long}\nend")] {
+            let result = boxed(&text);
+            let widths: Vec<usize> = result.lines().map(measure_text_width).collect();
+
+            assert_eq!(widths.len(), text.lines().count() + 2);
+            assert!(widths.iter().all(|w| *w == widths[0]), "{widths:?}");
+        }
+    }
+
+    #[test]
+    fn boxed_carries_open_styles_to_the_next_line_only_until_reset() {
+        let red    = "\x1b[31m";
+        let result = boxed(&format!("{red}first\nsecond\x1b[0m\nthird"));
+        let rows: Vec<&str> = result.lines().collect();
+
+        assert!(rows[1].contains(&format!("{red}first")));
+        assert!(rows[2].contains(&format!("{red}second")));
+        assert!(!rows[3].contains(red));
     }
 }

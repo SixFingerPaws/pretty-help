@@ -11,3 +11,4 @@ console = "0.16.2"
 terminal-colorsaurus = "1.0.3"
 terminal_size = "0.4.4"
 textwrap = { version = "0.16.2", features = ["smawk"] }
+typed-builder = "0.23.2"
